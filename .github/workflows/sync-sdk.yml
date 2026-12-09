@@ -1,0 +1,35 @@
+name: Sync the SDK page
+
+# Regenerates the Biometric SDK page from the biometric-sdk README on master (src/sync_sdk.py),
+# rebuilds the site and commits the result when something changed. Runs daily and by hand.
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Regenerate and rebuild
+        run: |
+          pip install --quiet markdown pyyaml
+          curl -fsSL -o /tmp/sdk-readme.md https://raw.githubusercontent.com/biometric-technologies/biometric-sdk/master/readme.md
+          python3 src/sync_sdk.py /tmp/sdk-readme.md
+          python3 src/build.py docs
+      - name: Commit
+        run: |
+          git add src docs
+          if git diff --cached --quiet; then echo "SDK page already up to date"; exit 0; fi
+          git config user.name "Artem Poliakov"
+          git config user.email "artem@iriscan.net"
+          git commit -m "SDK page: regenerated from the biometric-sdk README on master"
+          git push
