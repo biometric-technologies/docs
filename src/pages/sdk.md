@@ -5,14 +5,15 @@ desc: Open-source iris, face and liveness recognition for Android, iOS and the J
 ---
 # Biometric SDK
 
-An open-source library that recognizes people by their iris or their face, and runs on Android, iOS and the JVM from one Kotlin code base. You give it an eye image or a selfie; it gives you a compact template and a yes-or-no answer to "is this the same person?". Nothing leaves the device or your server: there is no cloud call anywhere in the code.
+An open-source library that recognizes people by their iris, face or fingerprint, and runs on Android, iOS and the JVM from one Kotlin code base. You give it an eye image, a selfie or a fingerprint scan; it gives you a compact template and a yes-or-no answer to "is this the same person?". Nothing leaves the device or your server: there is no cloud call anywhere in the code.
 
 Iriscan uses the same code in its own products, and the face match of this SDK is the one that runs inside [Inji Wallet](https://docs.iriscan.com/mosip), the reference wallet of MOSIP, the open-source national ID platform.
 
 ## What it does
 
 - Turns a near-infrared photo of an eye into an iris template and compares two templates. The whole iris pipeline is plain Kotlin, so it behaves the same on every platform and needs no native libraries.
-- Finds a face in a photo, turns it into an embedding with a FaceNet-type model and compares embeddings. Uses ML Kit on Android, Apple Vision on iOS and OpenCV on the JVM to find the face, and TensorFlow Lite to run the model.
+- Finds a face in a photo, turns it into an embedding with a FaceNet-type model and compares embeddings. Uses ML Kit on Android, Apple Vision on iOS and the BlazeFace model (bundled) on the JVM to find the face, and TensorFlow Lite to run the models.
+- Turns a fingerprint image from a contact scanner into a minutiae template and compares templates, with a port of SourceAFIS that scores exactly like the Java original.
 - Checks that a face is live, not a printed photo or a screen, with a liveness model, and tells which way the head is turned.
 - Reads and writes PNG and BMP images and converts to and from Bitmap, UIImage and BufferedImage.
 - Serializes templates as ISO/IEC 19794-6 (iris image) and ISO/IEC 19794-2 (finger minutiae) records, the formats other biometric systems understand.
@@ -33,7 +34,9 @@ implementation("net.iriscan:biometric-sdk-jvm:0.7.0")
 
 ```ruby
 # iOS, Podfile
-pod 'BiometricSdk', '~> 0.7.0'
+pod 'BiometricSdk',
+  :git => 'https://github.com/biometric-technologies/biometric-sdk-cocoapods-release.git',
+  :tag => '0.7.0'
 ```
 
 Configure once, then compare two eye images:
@@ -56,7 +59,7 @@ val sdk = BiometricSdkFactory.getInstance()!!
 val eye1 = sdk.io().readImage(bytesOfFirstPhoto)
 val eye2 = sdk.io().readImage(bytesOfSecondPhoto)
 
-val template1 = sdk.iris().encoder().extractAndEncode(eye1)   // ByteArray, a few kilobytes
+val template1 = sdk.iris().encoder().extractAndEncode(eye1) // ByteArray, a few kilobytes
 val template2 = sdk.iris().encoder().extractAndEncode(eye2)
 
 val samePerson = sdk.iris().matcher().matches(template1, template2)
@@ -77,7 +80,8 @@ val config = BiometricSdkFactory.configBuilder()
             FaceNetModelConfiguration(
                 path = "https://example.com/models/facenet.tflite",  // URL or local file
                 inputWidth = 160, inputHeight = 160, outputLength = 128,
-                modelChecksum = null, modelChecksumMethod = null, overrideCacheOnWrongChecksum = null,
+                modelChecksum = null, modelChecksumMethod = null,
+                overrideCacheOnWrongChecksum = null,
             )
         ),
         matcher = FaceMatchProperties(threshold = 1.0),
@@ -87,9 +91,11 @@ val config = BiometricSdkFactory.configBuilder()
 BiometricSdkFactory.initialize(config)
 val sdk = BiometricSdkFactory.getInstance()!!
 
-val face1 = sdk.face().encoder().extractAndEncode(nativeImage1)   // Bitmap, UIImage or BufferedImage
+// nativeImage: Bitmap, UIImage or BufferedImage
+val face1 = sdk.face().encoder().extractAndEncode(nativeImage1)
 val face2 = sdk.face().encoder().extractAndEncode(nativeImage2)
-val samePerson = face1 != null && face2 != null && sdk.face().matcher().matches(face1, face2)
+val samePerson = face1 != null && face2 != null &&
+    sdk.face().matcher().matches(face1, face2)
 ```
 
 Models are downloaded once and cached on the device. Working example apps: [Android](https://github.com/biometric-technologies/biometric-sdk-android-example), [iOS](https://github.com/biometric-technologies/biometric-sdk-ios-example) and [React Native](https://github.com/biometric-technologies/biometric-sdk-react-native).
@@ -103,6 +109,8 @@ Models are downloaded once and cached on the device. Working example apps: [Andr
 The pictures above are real output of the iris pipeline on the iris photo from our blog and on a [near-infrared eye photo](https://commons.wikimedia.org/wiki/File:IRiris.jpg) by Boodlemason (Wikimedia Commons, CC BY-SA 3.0); the figure files are under the same license.
 
 **Face.** The platform's face detector finds the largest face and its eyes, the SDK crops and aligns it, and a FaceNet-type neural network turns the crop into a list of numbers called an embedding. Faces of the same person give embeddings that are close together; the matcher measures the distance and compares it with the threshold. The network is a TensorFlow Lite file that you choose and host, so you can replace it with a better one without touching the SDK. The liveness check runs a second model on the face crop and returns a score; the position check uses the detector's head angles.
+
+**Fingerprint.** A fingerprint is recognized by its minutiae, the points where ridges end or split. The SDK finds the print in the image, follows the ridges and the valleys between them, thins them to lines and takes the ends of the lines as minutiae, with their position, direction and type. Two templates are compared by looking for a constellation of minutiae that the two prints share, with the same distances and angles between them. The engine is a port of SourceAFIS, an open-source algorithm by Robert Važan.
 
 **Templates, not photos.** A template is small, cannot be turned back into the image, and is what you keep in your database. The ISO/IEC 19794 serializers let you exchange records with other vendors' software instead of being locked in.
 
@@ -118,13 +126,13 @@ the new ones (see [Matching](#8-matching) for how old templates are handled).
 |---|---|---|---|---|---|
 | Iris extraction, encoding, matching | `iris()` | yes | yes | yes | Common Kotlin, no native dependencies |
 | Iris quality assessment | `iris().quality()` | yes | yes | yes | Components of ISO/IEC 29794-6, not certified |
-| Face extraction | `face().extractor()` | ML Kit | Vision | OpenCV Haar cascades | |
+| Face extraction | `face().extractor()` | ML Kit | Vision | BlazeFace (TFLite, bundled) | |
 | Face encoding and matching | `face().encoder()`, `face().matcher()` | TFLite | TFLite | TFLite | You supply the FaceNet-type model |
 | Photo liveness | `face().livenessPhoto()` | TFLite | TFLite | TFLite | You supply the model (DeePixBiS-type) |
 | Position liveness | `face().livenessPosition()` | ML Kit angles | Vision angles | always returns 0 | |
 | Image I/O | `io()` | yes | yes | yes | PNG and BMP in common code |
-| ISO/IEC 19794-6 and 19794-2 records | serializer classes | yes | yes | yes | Not registered in `io().readRecord()` |
-| Fingerprint extraction and matching | none | no | no | no | Only the record format exists |
+| ISO/IEC 19794-6 and 19794-2 records | `io().readRecord()`, `io().writeRecord()`, serializer classes | yes | yes | yes | 2011 layouts |
+| Fingerprint extraction and matching | `finger()` | yes | yes | yes | Common Kotlin port of SourceAFIS 3.18.1; contact-scanner images |
 | Generic quality control | `qualityControl()` | no | no | no | Throws `NotImplementedError` |
 
 ## Architecture
@@ -136,55 +144,46 @@ The project is a single Gradle module with the source sets `commonMain`,
 
 | Package | Contents |
 |---|---|
-| `net.iriscan.sdk` | `BiometricSdkFactory` (entry point), `BiometricSdkConfig` and its builder, `IrisConfig`, `FaceConfig`, `BiometricSdkOperations` |
+| `net.iriscan.sdk` | `BiometricSdkFactory` (entry point), `BiometricSdkConfig` and its builder, `IrisConfig`, `FaceConfig`, `FingerConfig`, `BiometricSdkOperations` |
 | `core.image` | `Image` (width, height, color type, `IntArray` of pixels), `ImageColorType` (`RGB`, `GRAY`, `BINARY`), color helpers, `Point`, `Circle`, and the platform type `NativeImage` |
-| `core.io` | Platform byte type `DataBytes`, `HashMethod` (`CRC32`, `SHA256`), and internal pure-Kotlin `MemoryStream`, CRC-32, Adler-32, SHA-256 and zlib/DEFLATE |
+| `core.io` | Platform byte type `DataBytes`, `HashMethod` (`CRC32`, `SHA256`), `ModelSource` (where a model comes from, [not used yet](#model-sources-planned)), and internal pure-Kotlin `MemoryStream`, CRC-32, Adler-32, SHA-256 and zlib/DEFLATE |
 | `core.record` | `BiometricRecord` interface and `BiometricType` |
 | `io` | `InputOutputOperations` (image codecs, native image conversion, record I/O), `ResourceIO` and `ResourceIOFactory` (model files and cache), `ImageSerializer` and `BiometricRecordSerializer` interfaces, BMP and PNG serializers |
 | `iris` | Public iris API (`IrisOperations`, `IrisExtractor`, `IrisEncoder`, `IrisMatcher`, `IrisQualityAssessor`, property classes) and `iris.impl` with the algorithm |
 | `iris.record.iso` | `IsoRecord19794_6` model and `IsoRecord19794_6Serializer` |
 | `face` | Public face API (`FaceOperations`, `FaceExtractor`, `FaceEncoder`, `FaceMatcher`, `FaceLivenessPhotoDetection`, `FaceLivenessPositionDetection`, property classes); `face.impl` holds the common alignment and matching code and the `expect` declarations of the platform parts |
+| `finger` | Public fingerprint API (`FingerOperations`, `FingerEncoder`, `FingerMatcher`, property classes); `finger.impl` holds the ISO/IEC 19794-2 template reader and writer and `finger.impl.afis` the SourceAFIS port |
 | `finger.record.iso` | `IsoRecord19794_2` model and `IsoRecord19794_2Serializer` |
 | `qc` | `QualityControlOperations` interface (not implemented) |
 | `tf` | `Interpreter` interface; each platform has its own TensorFlow Lite `InterpreterImpl` |
 | `exception` | `SdkException`, `SdkInitializationException`, `SdkNotInitializedException`; `io.exception` holds `IOException` and `UnknownFormatException` |
 
 ```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 240}}}%%
 flowchart TD
     APP["Application"]
     subgraph common["commonMain: shared Kotlin"]
-        FACTORY["BiometricSdkFactory<br/>configBuilder / initialize / getInstance"]
+        FACTORY["BiometricSdkFactory<br/>configBuilder / initialize /<br/>getInstance"]
         OPS["BiometricSdkOperations"]
-        IO["io()<br/>image codecs, conversion, records"]
-        IRIS["iris()<br/>segmentation, encoding, matching, quality"]
-        FACE["face()<br/>operations, alignment, matcher"]
-        RES["ResourceIO<br/>model loading and cache"]
-        CORE["core<br/>Image, MemoryStream, ZLib, CRC-32, SHA-256"]
-        ISO["iris.record.iso, finger.record.iso<br/>ISO/IEC 19794-6 and 19794-2"]
+        IRIS["iris()<br/>segmentation,<br/>encoding, matching,<br/>quality"]
+        FINGER["finger()<br/>minutiae and<br/>matching,<br/>SourceAFIS port"]
+        IO["io()<br/>image codecs,<br/>conversion,<br/>records"]
+        FACE["face()<br/>operations,<br/>alignment,<br/>matcher"]
+        CORE["core<br/>Image, MemoryStream,<br/>ZLib, CRC-32,<br/>SHA-256"]
+        ISO["iris.record.iso,<br/>finger.record.iso<br/>ISO/IEC 19794-6<br/>and 19794-2;<br/>also used by the app"]
+        RES["ResourceIO<br/>model loading<br/>and cache"]
     end
-    subgraph android["androidMain"]
-        ANDR["Bitmap, ByteArray, Context<br/>ML Kit face detection<br/>TensorFlow Lite 2.12<br/>Ktor OkHttp"]
-    end
-    subgraph ios["iosMain"]
-        IOSN["CGImageRef wrapper, NSData<br/>Vision framework<br/>TensorFlowLiteObjC 2.12<br/>Ktor Darwin"]
-    end
-    subgraph jvm["jvmMain"]
-        JVMN["BufferedImage, ByteArray<br/>OpenCV 4.6 Haar cascades<br/>TensorFlow Lite 2.10 via JavaCPP<br/>Ktor OkHttp"]
+    subgraph platform["Platform code, expect / actual"]
+        ANDR["androidMain<br/>Bitmap, ByteArray,<br/>Context<br/>ML Kit face detection<br/>LiteRT 2.3<br/>CompiledModel<br/>Ktor OkHttp"]
+        IOSN["iosMain<br/>CGImageRef wrapper,<br/>NSData<br/>Vision framework<br/>TensorFlowLiteObjC<br/>2.12<br/>Ktor Darwin"]
+        JVMN["jvmMain<br/>BufferedImage,<br/>ByteArray<br/>BlazeFace face detector<br/>TensorFlow Lite 2.21<br/>via JavaCPP<br/>Ktor OkHttp"]
     end
     APP --> FACTORY --> OPS
-    OPS --> IO
-    OPS --> IRIS
-    OPS --> FACE
-    IRIS --> CORE
-    IO --> CORE
-    APP -.->|"used directly"| ISO
+    OPS --> IRIS & FINGER & IO & FACE
+    IRIS & FINGER & IO --> CORE
+    IO --> ISO
     FACE --> RES
-    FACE -.->|"expect / actual"| ANDR
-    FACE -.->|"expect / actual"| IOSN
-    FACE -.->|"expect / actual"| JVMN
-    RES -.->|"expect / actual"| ANDR
-    RES -.->|"expect / actual"| IOSN
-    RES -.->|"expect / actual"| JVMN
+    FACE & RES -.-> platform
 ```
 
 ### How platform code is split
@@ -195,17 +194,17 @@ checksums, zlib and the ISO record serializers. The platform source sets only pr
 the pieces listed below, declared with `expect` in common code (the build enables
 `-Xexpect-actual-classes`).
 
-| `expect` declaration | Android | iOS | JVM |
-|---|---|---|---|
-| `PlatformContext` | `typealias` to `android.content.Context` (required) | empty abstract class (optional) | empty abstract class (optional) |
-| `NativeImage` | `typealias` to `android.graphics.Bitmap` | class wrapping a `CGImageRef` (`NativeImage(cgImage)`) | `typealias` to `java.awt.image.BufferedImage` |
-| `DataBytes` | `ByteArray` | `NSData` | `ByteArray` |
-| `InputOutputImageConvertOperations` | `convert(Bitmap)`, `convertToBitmap(Image)` | `convert(CGImageRef)`, `convertToCGImage(Image)`, `nsDataToByteArray`, `byteArrayToNsData` | `convert(BufferedImage)`, `convertToBufferedImage(Image)` |
-| Native image read/write | `BitmapFactory` / `Bitmap.compress` | ImageIO (`CGImageSource`) / raw pixel buffer | `javax.imageio.ImageIO` |
-| `createResourceIO` | assets, classpath, app files, HTTPS; cache in `Context.cacheDir` | app bundle, files, HTTPS; cache in `NSCachesDirectory` | classpath, files, HTTPS; cache in `${java.io.tmpdir}/.biometric-sdk/` |
-| `FaceExtractorInternal` | ML Kit face detection | Vision `VNDetectFaceLandmarksRequest` | OpenCV Haar cascades |
-| `FaceEncoderInternal`, `FaceLivenessPhotoDetectionInternal` | TFLite `Interpreter` + TFLite Support image ops | `TFLInterpreter` (XNNPACK on) + Core Graphics | JavaCPP TFLite + Java2D |
-| `FaceLivenessPositionDetectionInternal` | ML Kit head Euler angles | Vision yaw and pitch | not implemented, returns 0 |
+| `expect` declaration | Implementation per platform |
+|---|---|
+| `PlatformContext` | **Android:** `typealias` to `android.content.Context` (required)<br>**iOS:** empty abstract class (optional)<br>**JVM:** empty abstract class (optional) |
+| `NativeImage` | **Android:** `typealias` to `android.graphics.Bitmap`<br>**iOS:** class wrapping a `CGImageRef` (`NativeImage(cgImage)`)<br>**JVM:** `typealias` to `java.awt.image.BufferedImage` |
+| `DataBytes` | **Android:** `ByteArray`<br>**iOS:** `NSData`<br>**JVM:** `ByteArray` |
+| `InputOutputImageConvertOperations` | **Android:** `convert(Bitmap)`, `convertToBitmap(Image)`<br>**iOS:** `convert(CGImageRef)`, `convertToCGImage(Image)`, `nsDataToByteArray`, `byteArrayToNsData`<br>**JVM:** `convert(BufferedImage)`, `convertToBufferedImage(Image)` |
+| Native image read/write | **Android:** `BitmapFactory` / `Bitmap.compress`<br>**iOS:** ImageIO (`CGImageSource`) / raw pixel buffer<br>**JVM:** `javax.imageio.ImageIO` |
+| `createResourceIO` | **Android:** assets, classpath, app files, HTTPS; cache in `Context.cacheDir`<br>**iOS:** app bundle, files, HTTPS; cache in `NSCachesDirectory`<br>**JVM:** classpath, files, HTTPS; cache in `${java.io.tmpdir}/.biometric-sdk/` |
+| `FaceExtractorInternal` | **Android:** ML Kit face detection<br>**iOS:** Vision `VNDetectFaceLandmarksRequest`<br>**JVM:** BlazeFace short-range model in TensorFlow Lite; decoding in common code (`BlazeFace`) |
+| `FaceEncoderInternal`,<br>`FaceLivenessPhotoDetectionInternal` | **Android:** LiteRT `CompiledModel` on CPU + `Bitmap` scaling<br>**iOS:** `TFLInterpreter` (XNNPACK on) + Core Graphics<br>**JVM:** JavaCPP TFLite + Java2D |
+| `FaceLivenessPositionDetectionInternal` | **Android:** ML Kit head Euler angles<br>**iOS:** Vision yaw and pitch<br>**JVM:** not implemented, returns 0 |
 
 The library logs through [Napier](https://github.com/AAkira/Napier).
 `BiometricSdkFactory` installs a `DebugAntilog` when it is first touched, and a short
@@ -218,7 +217,7 @@ trace id is attached to the log lines of one face operation when debug logging i
 | Platform | Artifact | Notes |
 |---|---|---|
 | Kotlin Multiplatform | `net.iriscan:biometric-sdk:<version>` | Gradle metadata selects the Android or JVM variant |
-| Android | `net.iriscan:biometric-sdk-android:<version>` | AAR, `minSdk` 23, compiled against SDK 35; a `-debug` variant is also published |
+| Android | `net.iriscan:biometric-sdk-android:<version>` | AAR, `minSdk` 24, compiled against SDK 35; a `-debug` variant is also published |
 | JVM | `net.iriscan:biometric-sdk-jvm:<version>` | Java 11 bytecode or newer |
 | iOS | CocoaPods pod `BiometricSdk` | Static framework, deployment target iOS 13.0 |
 
@@ -236,8 +235,14 @@ dependencies {
 
 The library manifest declares no permissions. If you load models over HTTPS, add
 `<uses-permission android:name="android.permission.INTERNET"/>` to your app manifest.
-The AAR brings in TensorFlow Lite 2.12.0, TensorFlow Lite Support 0.4.3 and ML Kit
-face detection 16.1.5 as dependencies.
+The AAR brings in LiteRT 2.3.2 (TensorFlow Lite under its new name; the SDK uses its
+`CompiledModel` API) and ML Kit face detection 16.1.7 as dependencies, both from Google's Maven
+repository (`google()`). Their native libraries are linked for 16 KB memory pages, which Google
+Play requires of apps that target Android 15 or higher. The minimum Android version is 7.0
+(API 24). LiteRT keeps some `org.tensorflow.lite` classes, so remove any
+`org.tensorflow:tensorflow-lite*` dependency from your app: the old and the new artifacts
+together fail the build with duplicate classes. The face models are loaded from a copy in the
+app's cache directory (`litert-<model name>`), since `CompiledModel` loads from a file.
 
 ### JVM
 
@@ -255,11 +260,62 @@ dependencies {
 </dependency>
 ```
 
-The JVM artifact depends on the JavaCPP builds `org.bytedeco:opencv-platform` 4.6.0 and
-`org.bytedeco:tensorflow-lite-platform` 2.10.0. The `-platform` artifacts include native
-libraries for all supported operating systems, which makes the dependency set large;
-exclude the platforms you do not deploy to if size matters. Iris recognition itself
-does not use these native libraries.
+The JVM artifact depends on the JavaCPP build of TensorFlow Lite, `org.bytedeco:tensorflow-lite`
+2.21.0-1.5.14, for face encoding, face detection and liveness, with its native libraries (and
+JavaCPP's) for Linux x86_64 and arm64, macOS x86_64 and arm64 (Apple Silicon) and Windows
+x86_64; on other platforms these operations cannot load TensorFlow Lite. To ship fewer
+platforms, exclude `org.bytedeco:tensorflow-lite` and `org.bytedeco:javacpp` from this
+dependency and declare both yourself with the classifiers you deploy to. Iris and fingerprint
+recognition do not use native libraries. Releases up to 0.6.0 also depended on
+`org.bytedeco:opencv-platform`, which brought OpenCV, OpenBLAS and CPython natives and needed
+GTK 2 on Linux; it is gone.
+
+Minimum runtime for JVM face operations (face detection, face encoding and photo liveness), read
+from the published native libraries of TensorFlow Lite 2.21.0-1.5.14 and JavaCPP 1.5.14:
+
+| Platform | Minimum | Works | Does not work |
+|---|---|---|---|
+| Linux x86_64, arm64 | glibc 2.34 and libstdc++ of GCC 12 (`GLIBCXX_3.4.30`, `CXXABI_1.3.9`) | Ubuntu 22.04 and 24.04, Debian 12, Amazon Linux 2023 | Ubuntu 20.04, Debian 11, RHEL 8, Amazon Linux 2 (older glibc); RHEL 9 and its rebuilds (glibc 2.34, but libstdc++ of GCC 11) |
+| macOS arm64, x86_64 | macOS 15 (deployment target of the libraries) | macOS 15 and later | older macOS |
+| Windows x86_64 | Windows Server 2022 is the oldest checked | Windows Server 2022 and 2025 (checked); the Visual C++ runtime comes with the libraries | Windows 11 on ARM with an arm64 JDK: no TensorFlow Lite natives. Use an x64 JDK there: it runs emulated, face operations about 2 to 3 times slower (checked) |
+
+Below these versions the face operations cannot load TensorFlow Lite; the rest of the SDK keeps
+working. Initialization logs `Face operations are unavailable` with the cause, for example
+``version `GLIBCXX_3.4.30' not found`` on RHEL 9 or ``version `GLIBC_2.29' not found`` on RHEL 8,
+and every face operation then throws `IllegalStateException: Face operations are unavailable`.
+Iris and fingerprint operations are not affected on any platform: they use no native libraries.
+Checked with the JVM sample of biometric-sdk-samples, built once on Ubuntu 24.04 and run
+unchanged in containers: face works on Ubuntu 22.04 and 24.04, Debian 12 and Amazon Linux 2023,
+and fails as described on Ubuntu 20.04, RHEL 8, RHEL 9 and Amazon Linux 2, where iris works.
+
+**Face operations on an older Linux.** The requirement is on the libraries in the user space the
+JVM runs in, not on the kernel, so a container with a newer distribution is enough, also on a
+RHEL 8 or 9 or an Amazon Linux 2 host (Docker or Podman):
+
+```dockerfile
+# Ubuntu 22.04; eclipse-temurin:17-jre-noble (Ubuntu 24.04) works as well
+FROM eclipse-temurin:17-jre-jammy
+COPY build/libs/app.jar /app/app.jar
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+```
+
+Alpine-based images cannot work: the libraries are built for glibc, and Alpine has musl. On a host
+or in an image, `ldd --version` shows the glibc version and
+`strings /usr/lib*/libstdc++.so.6 /usr/lib/*/libstdc++.so.6 2>/dev/null | grep GLIBCXX_3.4.30`
+whether libstdc++ is new enough.
+
+**Older macOS.** For a desktop application on macOS 14 or earlier there is no such workaround.
+Keep iris and fingerprint in the application and run the face operations in a service on Linux,
+as above, or build TensorFlow Lite's JavaCPP presets with an older deployment target (macOS 11 is
+possible; open an issue if you need it).
+
+TensorFlow Lite 2.21 also changes how the JVM runs FaceNet-type models with 8-bit weights: its
+XNNPACK kernels now take the whole model, which makes encoding several times faster but moves
+templates slightly. The same face crop encoded with TensorFlow Lite 2.10 and with 2.21 gives
+templates up to about 0.017 apart (face distance, 0 to 2), and distances between different photos
+moved by at most 0.003 on the samples. With the usual threshold of 1.0 this does not change a
+match. JVM face templates made with releases up to 0.6.x also come from another face detector
+(OpenCV, now BlazeFace), so the crop itself differs: re-enroll them, or re-check your threshold.
 
 ### iOS (CocoaPods)
 
@@ -267,9 +323,17 @@ does not use these native libraries.
 platform :ios, '13.0'
 
 target 'YourApp' do
-  pod 'BiometricSdk', '~> 0.7.0'
+  pod 'BiometricSdk',
+    :git => 'https://github.com/biometric-technologies/biometric-sdk-cocoapods-release.git',
+    :tag => '0.7.0'
 end
 ```
+
+CocoaPods trunk, the central pod index, became read-only on 2 December 2026 and takes no
+new versions, so releases from 0.7.0 on are not on cocoapods.org: the pod is installed from
+its git repository and tag, as above. Versions up to 0.6.x stay installable with
+`pod 'BiometricSdk', '~> 0.6'`. The `TensorFlowLiteObjC` dependency is still resolved from
+trunk, where existing versions remain available.
 
 The pod is a static framework named `BiometricSdk` and depends on the
 `TensorFlowLiteObjC` pod, version 2.12.0. The podspec and the prebuilt XCFramework are
@@ -296,15 +360,15 @@ iOS as the CocoaPods framework, so iOS apps should use the pod.
 The SDK is a process-wide singleton:
 
 1. `BiometricSdkFactory.configBuilder()` returns a `BiometricSdkConfigBuilder`.
-2. `withContext(...)`, `withIris(...)` and `withFace(...)` select what to initialize;
+2. `withContext(...)`, `withIris(...)`, `withFace(...)` and `withFinger(...)` select what to initialize;
    `build()` returns a `BiometricSdkConfig`.
 3. `BiometricSdkFactory.initialize(config)` creates the operations. Only the first call
    has an effect: later calls return without changing the configuration.
 4. `BiometricSdkFactory.getInstance()` returns `BiometricSdkOperations`, or `null` (and
    logs an error) before initialization.
 
-`BiometricSdkOperations` exposes `io()`, `iris()`, `face()` and `qualityControl()`.
-`iris()` and `face()` throw `IllegalStateException` when the modality was not configured,
+`BiometricSdkOperations` exposes `io()`, `iris()`, `face()`, `finger()` and `qualityControl()`.
+`iris()`, `face()` and `finger()` throw `IllegalStateException` when the modality was not configured,
 and each face sub-operation throws the same exception when its own properties were not
 given. `io()` is always available.
 
@@ -355,9 +419,9 @@ val config = BiometricSdkFactory.configBuilder()
         encoder = FaceEncodeProperties(
             FaceNetModelConfiguration(
                 path = "https://models.example.com/facenet.tflite", // your model
-                inputWidth = 160,                                   // must match the model
+                inputWidth = 160,   // must match the model
                 inputHeight = 160,
-                outputLength = 128,                                 // embedding length
+                outputLength = 128, // embedding length
                 modelChecksum = "<sha-256 of the file, lowercase hex>",
                 modelChecksumMethod = HashMethod.SHA256,
                 overrideCacheOnWrongChecksum = true,
@@ -390,7 +454,8 @@ import net.iriscan.sdk.core.image.Image;
 import net.iriscan.sdk.iris.*;
 
 BiometricSdkConfig config = BiometricSdkFactory.INSTANCE.configBuilder()
-        .withIris(new IrisExtractProperties(), new IrisEncodeProperties(), new IrisMatchProperties())
+        .withIris(new IrisExtractProperties(), new IrisEncodeProperties(),
+                new IrisMatchProperties())
         .build();
 BiometricSdkFactory.INSTANCE.initialize(config);
 BiometricSdkOperations sdk = BiometricSdkFactory.INSTANCE.getInstance();
@@ -412,11 +477,13 @@ let builder = BiometricSdkFactory.shared.configBuilder()
 let config = builder.withFace(
     extractor: FaceExtractProperties(),
     encoder: FaceEncodeProperties(tfModel: FaceNetModelConfiguration(
-        path: "bundle:facenet.tflite", inputWidth: 160, inputHeight: 160, outputLength: 128)),
+        path: "bundle:facenet.tflite", inputWidth: 160, inputHeight: 160,
+        outputLength: 128)),
     matcher: FaceMatchProperties(threshold: 1.0),
     liveness: FaceLivenessDetectionProperties(
         photo: LivenessModelPhotoConfiguration(
-            path: "bundle:liveness.tflite", inputWidth: 224, inputHeight: 224, threshold: 0.5),
+            path: "bundle:liveness.tflite", inputWidth: 224, inputHeight: 224,
+            threshold: 0.5),
         position: LivenessModelPositionConfiguration(threshold: 15.0))
 ).build()
 
@@ -428,14 +495,16 @@ let image = NativeImage(cgImage: cgImage)
 
 let template = sdk.face().encoder().extractAndEncode(nativeImage: image)     // Data?
 let distance = sdk.face().matcher().matchScore(sample1: t1, sample2: t2)     // Double
-let live = sdk.face().livenessPhoto().extractAndValidate(nativeImage: image) // KotlinBoolean?
+// KotlinBoolean?
+let live = sdk.face().livenessPhoto().extractAndValidate(nativeImage: image)
 let position = sdk.face().livenessPosition().detectPosition(nativeImage: image)
 
 // Iris works on the SDK Image type
 let eye = sdk.io().convert(image: cgImage)
 let quality = sdk.iris().quality().assess(sample: eye)
 let score = sdk.iris().matcher().score(sample1: irisTemplate1, sample2: irisTemplate2)
-let best = sdk.iris().matcher().identify(sample: probe, samples: gallery)     // IrisMatch?
+// IrisMatch?
+let best = sdk.iris().matcher().identify(sample: probe, samples: gallery)
 ```
 
 Points specific to Swift:
@@ -482,27 +551,35 @@ from several threads.
 ### Pipeline
 
 ```mermaid
-flowchart TD
-    IN["Eye image"] --> GRAY["Grayscale, BT.601 luma"]
-    GRAY --> SMALL["Working copy: area-average downscale<br/>shorter side about workingSize = 240 px"]
-    SMALL --> REFL["Reflection mask: saturated pixels and compact bright spots<br/>dilated, then inpainted from darker neighbours"]
-    REFL --> BLOBS["Pupil candidates: up to 8 dark blobs<br/>centroid and equivalent radius"]
-    BLOBS --> PUPIL["Pupil circle: integro-differential operator<br/>64 directions in 8 sectors, 0.375 sector quantile<br/>coarse search, refinement, glint-ring check"]
-    PUPIL --> LIMBUS["Limbus circle, two stages<br/>lateral sectors only, wide radial derivative<br/>innermost strong edge, then centre and radius refined"]
-    LIMBUS --> LIDS{"detectEyelids"}
-    LIDS -->|"true"| LIDFIT["Upper and lower eyelids<br/>3 vertical bands, parabola or line"]
-    LIDS -->|"false"| UNWRAP
-    LIDFIT --> UNWRAP["Rubber-sheet unwrap at full resolution<br/>256 x 64 texture"]
-    UNWRAP --> MASK["Mask: outside image, reflections, eyelids,<br/>intensity outliers beyond 3 robust sigma"]
-    MASK --> ENOUGH{"usable texture at least 20%"}
-    ENOUGH -->|"no"| FAIL["null: failure to enroll"]
-    ENOUGH -->|"yes"| BANDS["16 radial bands, mean removed"]
-    BANDS --> GABOR["1D log-Gabor filter per band via FFT<br/>wavelength 18 px, sigmaOnF 0.5"]
-    GABOR --> BITS["2 phase bits at 128 angular positions<br/>validity mask, 15% weakest responses masked"]
-    BITS --> TEMPLATE["IR2 template<br/>4096-bit code + 4096-bit mask = 1,032 bytes"]
-    TEMPLATE --> MATCH["Masked fractional Hamming distance<br/>circular shifts of plus or minus 8 columns<br/>normalized for compared bits"]
-    MATCH --> SCORE["score = 1 - HD, compared with threshold 0.67"]
-    MASK --> QUALITY["Quality assessment<br/>ISO/IEC 29794-6 components"]
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 240}}}%%
+flowchart LR
+    subgraph seg["1-4. Segmentation"]
+        direction TB
+        IN["Eye image"] --> GRAY["Grayscale, BT.601 luma"]
+        GRAY --> SMALL["Working copy:<br/>area-average downscale,<br/>shorter side about 240 px"]
+        SMALL --> REFL["Reflection mask:<br/>saturated pixels and<br/>compact bright spots,<br/>dilated and inpainted"]
+        REFL --> BLOBS["Pupil candidates:<br/>up to 8 dark blobs"]
+        BLOBS --> PUPIL["Pupil circle:<br/>integro-differential operator,<br/>64 directions in 8 sectors,<br/>glint-ring check"]
+        PUPIL --> LIMBUS["Limbus circle:<br/>lateral sectors only,<br/>innermost strong edge,<br/>then refined"]
+        LIMBUS --> LIDFIT["Eyelids, if detectEyelids:<br/>3 vertical bands,<br/>parabola or line"]
+    end
+    subgraph norm["5. Normalization"]
+        direction TB
+        UNWRAP["Rubber-sheet unwrap<br/>at full resolution,<br/>256 x 64 texture"]
+        UNWRAP --> MASK["Mask: outside image,<br/>reflections, eyelids,<br/>outliers beyond 3 sigma;<br/>also used for quality"]
+        MASK --> ENOUGH{"Usable<br/>texture<br/>≥ 20%?"}
+        ENOUGH -->|"no"| FAIL["null:<br/>failure to enroll"]
+        ENOUGH -->|"yes"| BANDS["16 radial bands,<br/>mean removed"]
+    end
+    subgraph enc["6-8. Encoding and matching"]
+        direction TB
+        GABOR["1D log-Gabor filter<br/>per band via FFT,<br/>wavelength 18 px"]
+        GABOR --> BITS["2 phase bits at<br/>128 angular positions,<br/>15% weakest masked"]
+        BITS --> TEMPLATE["IR2 template:<br/>4096-bit code + mask,<br/>1,032 bytes"]
+        TEMPLATE --> MATCH["Masked fractional<br/>Hamming distance,<br/>shifts of ±8 columns"]
+        MATCH --> SCORE["score = 1 - HD,<br/>threshold 0.67"]
+    end
+    seg --> norm --> enc
 ```
 
 #### 1. Preparation and reflection removal
@@ -614,7 +691,7 @@ around the eye. Its mean is removed and it is filtered in the frequency domain (
 FFT, so the texture width must be a power of two) with a one-sided 1D log-Gabor filter:
 
 ```
-G(f) = exp( -ln(f / f0)^2 / (2 * ln(sigmaOnF)^2) ),   f0 = 1 / wavelength,   G = 0 for f <= 0
+G(f) = exp( -ln(f / f0)^2 / (2 * ln(sigmaOnF)^2) ),  f0 = 1 / wavelength,  G = 0 for f <= 0
 ```
 
 With the defaults `wavelength = 18` texture pixels and `sigmaOnF = 0.5`. Because the
@@ -647,6 +724,13 @@ the next bit the sign of the imaginary part. Bits are packed into 64-bit words s
 little-endian; every row occupies whole words, so an eye rotation is a circular shift
 of each row. With the defaults a template is 16 x 128 x 2 = 4096 code bits plus 4096
 mask bits: 8 + 512 + 512 = **1,032 bytes**.
+
+A template that starts with `IR2` but whose length does not match its header, or whose
+header has another version, another number of bits per cell, or 0 rows or 0 columns, is
+damaged (the encoder writes 1 to 255 rows and 32 to 2048 columns). The matcher throws
+`IllegalArgumentException` when it reads one: both templates of `matches` and `score` when
+both are `IR2` templates, the probe of `identify` and `matchesAny` when their list is not
+empty, and every template of the list when the probe is an `IR2` template.
 
 #### 8. Matching
 
@@ -740,17 +824,17 @@ if (q == null || !q.isAcceptable) {
 }
 ```
 
-| Metric (`IrisQuality`) | How it is measured | Default threshold (`IrisQualityProperties`) | Issue |
-|---|---|---|---|
-| `usableIrisArea` | Share of the normalized iris not masked by eyelids, eyelashes, reflections or image borders, 0 to 100 | `minUsableIrisArea` 70 | `LOW_USABLE_IRIS_AREA` |
-| `irisScleraContrast` | `100 * (S - I) / (S + I)`; medians of sclera (1.1 to 1.25 iris radii) and outer iris in the lateral sectors; 0 if the sclera is outside the image | `minIrisScleraContrast` 5 | `LOW_IRIS_SCLERA_CONTRAST` |
-| `irisPupilContrast` | `100 * (I - P) / (I + P)`; inner iris median and the lower quartile of pupil samples, which suppresses glints | `minIrisPupilContrast` 30 | `LOW_IRIS_PUPIL_CONTRAST` |
-| `greyScaleUtilisation` | Entropy of the 256-bin image histogram, bits | `minGreyScaleUtilisation` 6 | `LOW_GREY_SCALE_UTILISATION` |
-| `irisRadius` | Limbus radius, pixels | `minIrisRadius` 75 | `SMALL_IRIS` |
-| `pupilIrisRatio` | `100 * pupil radius / iris radius` | `pupilIrisRatioRange` 20 to 70 | `PUPIL_TOO_SMALL_OR_LARGE` |
-| `irisPupilConcentricity` | `100 * (1 - centre distance / iris radius)` | `minIrisPupilConcentricity` 90 | `LOW_CONCENTRICITY` |
-| `marginAdequacy` | Worst margin between iris and image border, relative to 0.6 iris radius left and right and 0.2 iris radius top and bottom, capped at 100 | `minMarginAdequacy` 80 | `IRIS_TOO_CLOSE_TO_EDGE` |
-| `sharpness` | Daugman's focus measure: power of the response to an 8 x 8 kernel (-1 outside, +3 in the central 4 x 4) over the visible iris, after scaling the image so that the iris radius is at most about 100 px; mapped to 0 to 100 by `x^2 / (x^2 + 120^2)` | `minSharpness` 50 | `OUT_OF_FOCUS` |
+| Metric (`IrisQuality`) | How it is measured | Default threshold (`IrisQualityProperties`) and issue |
+|---|---|---|
+| `usableIrisArea` | Share of the normalized iris not masked by eyelids, eyelashes, reflections or image borders, 0 to 100 | `minUsableIrisArea` = 70<br>→ `LOW_USABLE_IRIS_AREA` |
+| `irisScleraContrast` | `100 * (S - I) / (S + I)`; medians of sclera (1.1 to 1.25 iris radii) and outer iris in the lateral sectors; 0 if the sclera is outside the image | `minIrisScleraContrast` = 5<br>→ `LOW_IRIS_SCLERA_CONTRAST` |
+| `irisPupilContrast` | `100 * (I - P) / (I + P)`; inner iris median and the lower quartile of pupil samples, which suppresses glints | `minIrisPupilContrast` = 30<br>→ `LOW_IRIS_PUPIL_CONTRAST` |
+| `greyScaleUtilisation` | Entropy of the 256-bin image histogram, bits | `minGreyScaleUtilisation` = 6<br>→ `LOW_GREY_SCALE_UTILISATION` |
+| `irisRadius` | Limbus radius, pixels | `minIrisRadius` = 75<br>→ `SMALL_IRIS` |
+| `pupilIrisRatio` | `100 * pupil radius / iris radius` | `pupilIrisRatioRange` = 20 to 70<br>→ `PUPIL_TOO_SMALL_OR_LARGE` |
+| `irisPupilConcentricity` | `100 * (1 - centre distance / iris radius)` | `minIrisPupilConcentricity` = 90<br>→ `LOW_CONCENTRICITY` |
+| `marginAdequacy` | Worst margin between iris and image border, relative to 0.6 iris radius left and right and 0.2 iris radius top and bottom, capped at 100 | `minMarginAdequacy` = 80<br>→ `IRIS_TOO_CLOSE_TO_EDGE` |
+| `sharpness` | Daugman's focus measure: power of the response to an 8 x 8 kernel (-1 outside, +3 in the central 4 x 4) over the visible iris, after scaling the image so that the iris radius is at most about 100 px; mapped to 0 to 100 by `x^2 / (x^2 + 120^2)` | `minSharpness` = 50<br>→ `OUT_OF_FOCUS` |
 
 `score` (0 to 100) is the usable iris area multiplied by `min(1, value / threshold)` for
 every other metric, so each metric below its threshold reduces it proportionally.
@@ -779,31 +863,37 @@ devices.
 Note that for faces `matchScore` is a distance, unlike the iris matcher's similarity.
 
 ```mermaid
-flowchart LR
-    IMG["NativeImage"] --> DET["Platform face detector<br/>Android: ML Kit<br/>iOS: Vision<br/>JVM: OpenCV Haar cascades"]
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 240}}}%%
+flowchart TD
+    IMG["NativeImage"] --> DET["Platform face detector<br/>Android: ML Kit<br/>iOS: Vision<br/>JVM: BlazeFace in TFLite"]
     DET --> CROP["Face crop"]
     CROP --> PRE1["Resize to model input<br/>per-image standardization"]
     PRE1 --> NET["TFLite FaceNet-type model"]
     NET --> EMB["float32 embedding<br/>big-endian bytes"]
-    EMB --> DIST["L2-normalized Euclidean distance<br/>match if distance is at most the threshold"]
+    EMB --> DIST["L2-normalized<br/>Euclidean distance;<br/>match if at most<br/>the threshold"]
     CROP --> PRE2["Resize to model input<br/>scale to -1..1, planar CHW"]
     PRE2 --> LIVE["TFLite liveness model"]
-    LIVE --> MAP["Mean of 14 x 14 output map<br/>live if the mean exceeds the threshold"]
+    LIVE --> MAP["Mean of 14 x 14 output map;<br/>live if the mean exceeds<br/>the threshold"]
 ```
 
 ### Face extraction per platform
 
 | | Android | iOS | JVM |
 |---|---|---|---|
-| Detector | ML Kit face detection, fast mode, all landmarks | Vision `VNDetectFaceLandmarksRequest` | OpenCV Haar cascade `haarcascade_frontalface_alt` on a histogram-equalized grayscale image; minimum face size `max(24, shortSide / 8)` |
+| Detector | ML Kit face detection, fast mode, all landmarks | Vision `VNDetectFaceLandmarksRequest` | MediaPipe BlazeFace short-range model, 128 x 128 letterboxed input (details below) |
 | Face chosen | Largest | First result | Largest |
 | Requirements | Box strictly inside the image, both eye landmarks found | Box origin inside the image, both eye landmarks found | None beyond a detection |
 | Crop | The detection box | The detection box | Square, 20% margin around the box, resampled to 192 x 192 |
-| Alignment | Rotated only if the eye line is tilted by more than 45 degrees | Rotated only if the eye line is tilted by more than 45 degrees | Eyes found with `haarcascade_eye` in the upper 60% of the face; crop rotated so the eye line is level when the tilt is at most 30 degrees |
+| Alignment | Rotated only if the eye line is tilted by more than 45 degrees | Rotated only if the eye line is tilted by more than 45 degrees | Eyes from the model's keypoints; crop rotated so the eye line is level when the tilt is at most 30 degrees |
+
+The JVM detector runs `face_detection_short_range.tflite`, keeps detections with a score of at least
+0.5, merges them with weighted non-maximum suppression at IoU 0.3, as MediaPipe does, and drops
+faces smaller than `max(24, shortSide / 8)` pixels.
 
 On Android the detector is called synchronously (`Tasks.await`), so face operations
-must run off the main thread. The JVM cascades are bundled in the JAR and copied to
-`${java.io.tmpdir}/.biometric-sdk/` on first use.
+must run off the main thread. The JVM detector model (230 KB, Apache License 2.0, from
+MediaPipe) is bundled in the JAR and read from the classpath; it is best for faces within
+about two metres of the camera, which covers enrollment photos and selfies.
 
 ### Encoding and matching
 
@@ -819,6 +909,17 @@ The matcher L2-normalizes both embeddings and returns their Euclidean distance: 
 identical directions, `sqrt(2)` for orthogonal ones, 2 for opposite ones. Normalizing
 in the matcher keeps distances comparable for models without a final L2 layer.
 Templates of different lengths cause an `IllegalArgumentException`.
+A template without a direction is not the embedding of a face: an empty one, one whose
+values are all zero, or one with a value that is not a finite number (NaN or an infinity,
+as damaged or wrongly decoded bytes often contain) is at the distance
+`Double.POSITIVE_INFINITY` from every template, so it matches nothing at a finite
+threshold, and `matchScoreMin` and `matchesAny` pass over it.
+
+`FaceMatchProperties` accepts thresholds from 0 to 2 and throws an
+`IllegalArgumentException` for any other value: above 2 every pair of faces would
+match, below 0 none would. SDK versions before 0.7 compared the embeddings without
+normalizing them, so with a model that has no final L2 layer, a threshold chosen
+with those versions has to be calibrated again.
 
 ### Photo liveness
 
@@ -838,18 +939,131 @@ angle is ML Kit's `headEulerAngleZ`, which is in-plane rotation; on iOS it is Vi
 pitch, which Vision reports from iOS 15 (earlier versions are treated as 0). The JVM
 implementation always returns `0`.
 
+## Fingerprint recognition
+
+The fingerprint engine is a Kotlin port of [SourceAFIS](https://sourceafis.machinezoo.com/)
+3.18.1 by Robert Važan (Apache License 2.0, see
+[NOTICE.md](https://github.com/biometric-technologies/biometric-sdk/blob/master/src/commonMain/kotlin/net/iriscan/sdk/finger/impl/afis/NOTICE.md)). It is plain
+common Kotlin, so it runs the same on Android, iOS and the JVM, and it gives the same minutiae
+and the same scores as SourceAFIS for Java, to the last bit.
+
+### API
+
+```kotlin
+BiometricSdkFactory.initialize(
+    BiometricSdkFactory.configBuilder()
+        .withFinger() // 500 dpi images, threshold 40
+        .build()
+)
+val finger = BiometricSdkFactory.getInstance()!!.finger()
+
+// An ISO/IEC 19794-2:2005 record as DataBytes (ByteArray on Android and the JVM,
+// NSData on iOS), or null if no minutiae were found
+val enrolled = finger.encoder().extractAndEncode(scan) ?: error("No fingerprint found")
+val probe = finger.encoder().extractAndEncode(otherScan, dpi = 1000.0)
+    ?: error("No fingerprint found")
+
+finger.matcher().score(enrolled, probe)            // 0 = no similarity; 40 = FMR 0.01%
+finger.matcher().matches(enrolled, probe)          // score >= threshold
+finger.matcher().identify(probe, gallery)          // FingerMatch(index, score), or null
+                                                   // below the threshold
+finger.matcher().score(enrolled, otherVendorRecord) // ISO/IEC 19794-2:2005 or 2011
+                                                    // from other systems
+```
+
+| Interface | Methods |
+|---|---|
+| `FingerEncoder` | `extractAndEncode(image)`, `extractAndEncode(image, dpi)` |
+| `FingerMatcher` | `score`, `matches`, `matchesAny`, `identify` |
+
+### Input images
+
+The engine expects images from a contact fingerprint scanner or a scanned ink print: dark ridges
+on a light background, at a known resolution. Gray images are read as they are; color images are
+turned to gray as the average of the three channels. Images at other resolutions than 500 dpi are
+scaled to 500 dpi first, so give the real `dpi`: a wrong value lowers the scores. Photos of a
+finger taken with a phone camera are a different problem (contactless fingerprints) and are not
+supported.
+
+### How it works
+
+1. **Segmentation.** The image is split into 15-pixel blocks; blocks with too little contrast,
+   absolute or compared with the rest of the image, are background.
+2. **Ridges.** Each block is equalized, the ridge orientation is estimated from pixel
+   neighborhoods, the image is smoothed along the ridges and compared with a smoothing across
+   them, which gives a binary image of ridges and one of valleys.
+3. **Skeletons.** Both binary images are thinned to one-pixel lines and traced into graphs.
+   Filters remove dots, pores, short tails and fragments, and join ridges broken by small gaps.
+4. **Minutiae.** Ends of ridge lines are ridge endings; ends of valley lines are bifurcations.
+   Minutiae near the edge of the print and dense clouds of minutiae are dropped, and at most 100
+   are kept.
+5. **Matching.** Every minutia is linked to its nearest neighbors by edges (length and two
+   angles). Edges of the two templates that agree are used as starting pairs; from each, the
+   matcher grows a tree of paired minutiae along agreeing edges and scores it by the number of
+   pairs, the supporting edges, the minutia types and the distance and angle errors. The best
+   tree gives the score, shaped so that 40 corresponds to a false match rate of 0.01%.
+
+### Configuration reference
+
+| Property | Default | Meaning |
+|---|---|---|
+| `FingerEncodeProperties.dpi` | `500.0` | Resolution of images passed without a `dpi` (20-20000) |
+| `FingerMatchProperties.threshold` | `40.0` | Score from which templates count as the same finger. On the SourceAFIS scale, 40 is FMR 0.01%, 30 is 0.1% and 20 is 1% |
+
+### Template format
+
+The template is an ISO/IEC 19794-2:2005 finger minutiae record, the version most systems read
+and the one NIST MINEX tested: one finger view, 500 dpi (197 pixels per cm), finger position
+unknown, live-scan plain, finger quality 100, minutia quality 0, no extended data; 30 bytes
+plus 6 per minutia (270 bytes for 40 minutiae). The bytes are the same as those of SourceAFIS
+`FingerprintCompatibility.exportTemplates(ISO_19794_2_2005, ...)`.
+[biometric-converter](https://github.com/biometric-technologies/biometric-converter) reads it
+and turns it into ANSI INCITS 378 or the ISO card formats.
+
+The matcher also reads records of version 2005 and 2011 from other systems, as SourceAFIS
+imports them: positions are scaled to 500 dpi, minutiae of type "other" become ridge endings,
+extended data (ridge counts, cores, deltas) is skipped, and a record with several finger views
+is compared by its first view.
+
+Two things to know when mixing with other extractors:
+
+- Directions are stored in 256 steps (1.4 degrees); the SourceAFIS engine works with full
+  precision inside, so a record scores very slightly lower than the extraction it came from.
+- SourceAFIS places a ridge ending at the end of the ridge skeleton. The standard places it
+  where the valley skeleton forks, about half a ridge period further, so ridge endings of other
+  extractors lie a few pixels away from ours. Cross-vendor accuracy has not been measured.
+
+### Tests
+
+`FingerTest` and `FingerIsoTest` (common) check matching, 1:N search, the record layout, 2011
+and multi-view records and input checks on synthetic fingerprints. `SourceAfisParityTest` (JVM)
+runs SourceAFIS for Java 3.18.1 next to the port on synthetic prints at 420, 500 and 640 dpi,
+with noise, shifts and rotations, and requires identical engine scores for every pair, templates
+identical to the SourceAFIS ISO 2005 export byte for byte, and identical scores on ISO 2005 and
+2011 records.
+
 ## Model loading and caching
 
 Face and liveness models are loaded through `ResourceIO`, which is initialized by
 `BiometricSdkFactory.initialize`. A model `path` has the form `location:path`:
 
-| Prefix | Android | iOS | JVM | Example |
-|---|---|---|---|---|
-| `assets:` | APK assets | | | `assets:models/facenet.tflite` |
-| `bundle:` | | Main bundle resource (name and extension) | | `bundle:facenet.tflite` |
-| `classpath:` | yes | | yes | `classpath:/models/facenet.tflite` |
-| `file:` | File in the app's internal files directory (`Context.openFileInput`) | Absolute path | Absolute path | `file:/opt/models/facenet.tflite` |
-| `https:` | yes | yes | yes | `https://example.com/facenet.tflite` |
+| Prefix | Android | iOS | JVM |
+|---|---|---|---|
+| `assets:` | APK assets | no | no |
+| `bundle:` | no | Main bundle resource (name and extension) | no |
+| `classpath:` | yes | no | yes |
+| `file:` | File in the app's internal files directory (`Context.openFileInput`) | Absolute path | Absolute path |
+| `https:` | yes | yes | yes |
+
+Examples:
+
+```text
+assets:models/facenet.tflite
+bundle:facenet.tflite
+classpath:/models/facenet.tflite
+file:/opt/models/facenet.tflite
+https://example.com/facenet.tflite
+```
 
 Local paths are read on every initialization. `https:` resources are downloaded with
 Ktor and cached under a fixed name per
@@ -874,6 +1088,28 @@ them (see [Limitations](#limitations-and-known-gaps)). Because the cache name do
 depend on the URL, changing the model URL on Android or the JVM does not replace a
 cached model; clear the cache file to force a new download.
 
+### Model sources (planned)
+
+The configuration classes above will take a `ModelSource` (`net.iriscan.sdk.core.io`) in
+place of `path` and the three checksum parameters: one type for every operation that runs
+a model, face detection on the JVM, face encoding and liveness now, iris segmentation and
+fingerprint minutiae later. The type is in the SDK so that its API can be agreed on; no
+configuration takes it yet.
+
+| Source | The model | SHA-256 |
+|---|---|---|
+| `ModelSource.BuiltIn` | The SDK's own model for the operation; an operation without one rejects it | none |
+| `ModelSource.AppResource(path)` | Shipped in the app: a classpath resource on the JVM, an asset on Android, a main bundle resource on iOS, by its path from the root, such as `"models/facenet.tflite"` | optional |
+| `ModelSource.File(path)` | A file on the device, by its absolute path (on Android too), such as `"/opt/models/facenet.tflite"` | optional |
+| `ModelSource.Download(url, sha256)` | Downloaded from an `https://` URL at the first initialization and cached on the device | required |
+
+A checksum is the SHA-256 of the file as `sha256sum` prints it; CRC-32 is not accepted.
+A download is cached under its checksum, so a new model never reuses an old cached file,
+a damaged cached file is downloaded again, and a download with another checksum fails
+`initialize` with an `IOException`. A URL that is not `https://`, a blank path or a
+checksum that is not a SHA-256 throws `IllegalArgumentException` when the source is
+created (a throwing initializer in Swift).
+
 ## Images, records and I/O
 
 ### Image types
@@ -893,7 +1129,7 @@ face module (`Bitmap`, `CGImageRef` wrapper, `BufferedImage`).
 | `readNativeImage(dataBytes)` | Decode with the platform decoder (any format the platform supports) |
 | `writeNativeImage(nativeImage, format)` | Android: PNG or JPEG (quality 90), BMP not supported. JVM: PNG, JPEG, BMP via ImageIO. iOS: returns the raw 32-bit pixel buffer regardless of `format` |
 | `convert(...)`, `convertTo...(...)` | Conversion between `Image` and the platform image, listed in [Architecture](#how-platform-code-is-split) |
-| `readRecord(bytes)`, `writeRecord(record)` | Record I/O through registered serializers; no serializer is registered yet, so both throw `UnknownFormatException` |
+| `readRecord(bytes)`, `writeRecord(record)` | Read and write ISO/IEC 19794-6 iris image and 19794-2 finger minutiae records (see below); anything else throws `UnknownFormatException` |
 
 The common PNG decoder reads non-interlaced 8-bit images of every color type (grayscale,
 grayscale with alpha, RGB, RGB with alpha, palette), all five row filters and image data
@@ -909,7 +1145,10 @@ or top-down; an 8-bit bitmap with a gray palette becomes a `GRAY` image. It writ
 
 ### ISO/IEC biometric records
 
-The record serializers are public classes that can be used directly:
+`io().readRecord(bytes)` recognizes both formats by their signature and returns an
+`IsoRecord19794_6` or an `IsoRecord19794_2`; `io().writeRecord(record)` writes them back. A
+record to write must carry its format's identifier (`IIR` or `FMR`), as read records do. The
+serializers are public classes that can also be used directly:
 
 ```kotlin
 val serializer = IsoRecord19794_6Serializer()
@@ -1036,8 +1275,8 @@ Requirements:
 - Android SDK with platform 35 (`ANDROID_HOME` or `sdk.dir` in `local.properties`)
 - For the iOS targets: macOS with Xcode (CI uses Xcode 16.4) and CocoaPods
 
-Toolchain versions in the build: Kotlin 2.2.20, Gradle 8.14.3 (wrapper), Android Gradle
-Plugin 8.7.3.
+Toolchain versions in the build: Kotlin 2.3.0, Gradle 8.14.3 (wrapper), Android Gradle
+Plugin 8.13.2.
 
 ```sh
 ./gradlew jvmTest                          # common and JVM tests on the JVM
@@ -1053,9 +1292,9 @@ Main dependencies:
 | Source set | Dependencies |
 |---|---|
 | common | kotlinx-datetime 0.6.2, kotlinx-coroutines 1.10.2, Napier 2.7.1, Ktor client 3.2.3 |
-| Android | TensorFlow Lite 2.12.0, TensorFlow Lite Support 0.4.3, ML Kit face detection 16.1.5, Ktor OkHttp |
+| Android | LiteRT 2.3.2 (CompiledModel API), ML Kit face detection 16.1.7, Ktor OkHttp |
 | iOS | TensorFlowLiteObjC 2.12.0 (CocoaPods), Ktor Darwin |
-| JVM | JavaCPP TensorFlow Lite 2.10.0-1.5.8, JavaCPP OpenCV 4.6.0-1.5.8, Ktor OkHttp |
+| JVM | JavaCPP TensorFlow Lite 2.21.0-1.5.14, Ktor OkHttp |
 
 ## CI and releases
 
@@ -1079,8 +1318,9 @@ Two GitHub Actions workflows live in `.github/workflows`:
    shut down in June 2025.
 3. `cocoapods` (macOS, Xcode 16.4) builds the release XCFramework with
    `podPublishReleaseXCFramework`, commits it to
-   `biometric-technologies/biometric-sdk-cocoapods-release`, tags it with the version and
-   runs `pod trunk push BiometricSdk.podspec`.
+   `biometric-technologies/biometric-sdk-cocoapods-release` (the checkout uses the deploy key
+   in the `COCOAPODS_GIT_DEPLOY_KEY` secret) and tags it with the version. It no longer runs
+   `pod trunk push`: CocoaPods trunk is read-only since 2 December 2026.
 4. `git-release` creates a GitHub release named `v<version>` with the JAR and AAR files
    and the zipped XCFramework.
 
@@ -1106,6 +1346,8 @@ Accuracy and standards
   the layout of ISO/IEC 19794-6 and 19794-2, without conformance testing.
 - The iris pipeline is tuned for near-infrared images; visible-light iris images have
   not been evaluated. There is no iris presentation attack detection.
+- The fingerprint engine is made for contact-scanner images. Phone camera photos of a
+  finger are not supported, and there is no fingerprint presentation attack detection.
 - 1:N iris identification is an exhaustive linear scan in memory. It has no index, so
   very large galleries need partitioning or a dedicated service.
 
@@ -1113,24 +1355,23 @@ Not implemented
 
 - `qualityControl()` and the `BiometricRecord` overloads of the iris API throw
   `NotImplementedError`.
-- `io().readRecord()` and `io().writeRecord()` have no registered serializers.
-- Fingerprints are limited to the ISO/IEC 19794-2 record format: there is no
-  fingerprint extraction or matching.
+- Fingerprint templates are written as ISO/IEC 19794-2:2005 only; ANSI INCITS 378 and the
+  card formats go through biometric-converter. The fingerprint engine is not MINEX-certified.
 - Position liveness is not implemented on the JVM.
 
 Known issues
 
 - Model checksums are not verified on Android and the JVM (the data-loading path of
   `ResourceIO` ignores them); only iOS checks them.
-- On the JVM, the cache directory `${java.io.tmpdir}/.biometric-sdk/` is created only
-  when a face extractor loads its cascades. With `extractor` left `null` in `withFace`,
-  the encoder or liveness model is loaded before any extractor exists, and saving a
-  downloaded model fails if the directory is missing.
 - `writeNativeImage` on iOS returns raw pixels instead of an encoded file, and on Android
   does not support BMP.
 - The common PNG decoder does not read 16-bit or interlaced files.
 - The 19794-6 range field (camera to eye distance) is kept only as "unassigned",
   "failed" or "measured": a measured distance is read back as `RANGE_OVERFLOW`.
+- The record serializers, and so `io().readRecord()`, recognize a record by its signature
+  alone. A record of the 2005 editions (version `010` for iris images, ` 20` for finger
+  minutiae) is read with the 2011 layout: this throws, or gives a record without images or
+  fingers when its capture device field is 0.
 - Face extraction differs between platforms (choice of face, crop margin, alignment),
   so embeddings of the same photo are not guaranteed to be identical across platforms.
 - `BiometricSdkFactory.initialize` cannot reconfigure an initialized SDK, and debug
@@ -1162,6 +1403,9 @@ For pull requests:
 ## License
 
 GNU General Public License v3.0, see [LICENSE.md](https://github.com/biometric-technologies/biometric-sdk/blob/master/LICENSE.md). You can use, change and redistribute the SDK freely as long as your software is open source under the same terms. For a closed-source product, Iriscan offers a [commercial license](https://www.iriscan.com/commercial-license).
+
+The fingerprint engine in `finger.impl.afis` is a port of SourceAFIS for Java, Copyright Robert Važan and contributors, Apache License 2.0; see its [NOTICE.md](https://github.com/biometric-technologies/biometric-sdk/blob/master/src/commonMain/kotlin/net/iriscan/sdk/finger/impl/afis/NOTICE.md).
+The JVM face detector model `face_detection_short_range.tflite` is MediaPipe's BlazeFace short-range model, Copyright Google LLC, Apache License 2.0; see [its notice](https://github.com/biometric-technologies/biometric-sdk/blob/master/src/jvmMain/resources/models/NOTICE.md).
 
 ## Contact
 
